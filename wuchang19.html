@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>京剧武场AI乐坊 - 全息透视完整版</title>
+    <!-- 仅保留手势追踪核心，剔除抠像引擎释放满血算力 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #111; color: #fff; overflow: hidden; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; user-select: none; }
+        
+        #intro-screen { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; display: flex; flex-direction: column; justify-content: center; align-items: center; transition: visibility 2.5s; pointer-events: none; }
+        #intro-stage-floor { position: absolute; bottom: 0; left: 0; width: 100%; height: 8vh; background: linear-gradient(to bottom, #d4af37 0%, #5a3c00 30%, #1a0f00 100%); border-top: 2px solid #ffdf7a; z-index: 2; box-shadow: 0 -5px 20px rgba(0,0,0,0.8); pointer-events: auto; }
+        #curtain-left, #curtain-right { position: absolute; top: 0; height: calc(100% - 4vh); background-color: #7c0a0a; background-image: url('./IMG_6552.jpg'); background-size: 200% 100%; background-repeat: no-repeat; transition: transform 2.5s cubic-bezier(0.4, 0, 0.2, 1), opacity 2s; z-index: 1; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.95); pointer-events: auto; }
+        #curtain-left { left: 0; width: 51%; background-position: left center; }
+        #curtain-right { right: 0; left: 50%; width: 50%; background-position: right center; }
+        .curtain-open #curtain-left { transform: translateX(-100%) scaleX(0.8); opacity: 0.8; }
+        .curtain-open #curtain-right { transform: translateX(100%) scaleX(0.8); opacity: 0.8; }
+        .curtain-open .intro-content { opacity: 0; transform: translateY(-40px); pointer-events: none; }
+        .curtain-open #intro-stage-floor { transform: translateY(100%); transition: transform 2s ease 0.5s; }
+        .intro-content { position: relative; z-index: 3; text-align: center; transition: all 1.2s cubic-bezier(0.25, 1, 0.5, 1); pointer-events: auto; }
+        .intro-title { font-size: 4.2rem; font-weight: 900; color: #ffdf7a; text-shadow: 0 5px 20px rgba(0,0,0,0.95), 0 0 35px rgba(212,175,55,0.7); letter-spacing: 12px; margin-bottom: 50px; }
+        .btn-start { padding: 18px 70px; font-size: 1.7rem; background: #d4af37; color: #2a0a0a; border: 2px solid #fff; border-radius: 45px; font-weight: bold; cursor: pointer; box-shadow: 0 0 25px rgba(212, 175, 55, 0.85); transition: all 0.3s ease; }
+        .btn-start:hover { transform: scale(1.1); background: #ffdf7a; box-shadow: 0 0 45px #d4af37; }
+
+        #main-screen { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 10; background: radial-gradient(circle at center, #2a0a0a 0%, #000 100%); }
+        /* 绝美背景层 */
+        #bg-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: url('./IMG_6555.jpg'); background-size: cover; background-position: center; z-index: 11; }
+        
+        #video-element { position: absolute; opacity: 0; width: 1px; height: 1px; z-index: -100; pointer-events: none; }
+        
+        /* 核心优化：全息透视渲染层，透明度 85% 完美透出底层背景 */
+        #user-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); z-index: 12; pointer-events: none; opacity: 0.85; filter: contrast(1.1); }
+        
+        #ar-stage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 13; pointer-events: none; }
+        #effects-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); z-index: 14; pointer-events: none; }
+
+        /* 工具栏与设置面板 */
+        #toolbar-wrapper { position: absolute; top: 0; left: 0; height: 100vh; display: flex; align-items: center; z-index: 20; transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1); transform: translateX(-260px); }
+        #toolbar-wrapper.open { transform: translateX(0); }
+        #toolbar-panel { width: 260px; height: 100%; background: linear-gradient(135deg, rgba(20,2,2,0.96) 0%, rgba(45,8,8,0.98) 100%); border-right: 2px solid #d4af37; box-sizing: border-box; display: flex; flex-direction: column; padding: 15px 12px; box-shadow: 5px 0 25px rgba(0,0,0,0.85); backdrop-filter: blur(12px); }
+        .toolbar-title { color: #ffdf7a; font-size: 18px; font-weight: bold; text-align: center; border-bottom: 2px solid #d4af37; padding-bottom: 10px; margin-bottom: 12px; letter-spacing: 2px; }
+        .instrument-shelf { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 5px; }
+        .shelf-item { background: rgba(0, 0, 0, 0.4); border: 1px solid #7c1a1a; border-radius: 6px; padding: 8px; display: flex; align-items: center; gap: 10px; cursor: pointer; transition: all 0.2s; position: relative; }
+        .shelf-item:hover { background: rgba(212, 175, 55, 0.15); border-color: #d4af37; }
+        .shelf-item.active { background: rgba(212, 175, 55, 0.3); border-color: #ffdf7a; box-shadow: inset 0 0 10px rgba(255, 223, 122, 0.5); }
+        .shelf-item.active::after { content: '✨'; position: absolute; top: -5px; right: -5px; font-size: 16px; animation: sparkleAnim 1s infinite alternate; }
+        @keyframes sparkleAnim { from { opacity: 0.5; transform: scale(0.8); } to { opacity: 1; transform: scale(1.2); } }
+        .shelf-icon { width: 36px; height: 36px; background: #111; border-radius: 4px; border: 1px solid #d4af37; display: flex; align-items: center; justify-content: center; font-size: 18px; overflow: hidden; }
+        .shelf-icon img { width: 100%; height: 100%; object-fit: contain; }
+        .shelf-name { font-size: 13px; font-weight: bold; color: #f0e6d2; }
+        
+        .bottom-actions { margin-top: 15px; display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed #d4af37; padding-top: 15px; overflow-y: auto; max-height: 250px;}
+        .action-btn { background: #5a0c0c; border: 1px solid #d4af37; color: #ffdf7a; padding: 6px; border-radius: 4px; cursor: pointer; font-size: 11px; font-weight: bold; transition: all 0.2s; text-align: center; }
+        .action-btn:hover { background: #d4af37; color: #111; }
+        #handle { width: 32px; height: 100px; background: #d4af37; color: #200202; border-radius: 0 16px 16px 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: 4px 0 10px rgba(0,0,0,0.5); font-size: 13px; font-weight: bold; line-height: 1.3; pointer-events: auto; }
+        #handle:hover { background: #ffdf7a; }
+
+        .ar-pad { position: absolute; width: 180px; height: 180px; box-sizing: border-box; cursor: grab; display: none; justify-content: center; align-items: center; padding: 10px; background: rgba(25, 5, 5, 0.1); border: 1px dashed rgba(212, 175, 55, 0.3); border-radius: 12px; pointer-events: auto; transition: border 0.3s, box-shadow 0.3s, background 0.3s; }
+        .ar-pad:active { cursor: grabbing; }
+        .ar-pad.editing { border: 2.5px solid #ffdf7a; background: rgba(212, 175, 55, 0.25); z-index: 10000 !important; animation: padSparkle 1.5s infinite alternate; }
+        @keyframes padSparkle { 0% { box-shadow: 0 0 15px #ffdf7a, inset 0 0 5px rgba(255,223,122,0.5); } 100% { box-shadow: 0 0 35px #ffdf7a, inset 0 0 20px #ffdf7a; border-color: #ffffff; } }
+        .pad-close { position: absolute; top: -12px; right: -12px; width: 26px; height: 26px; background: #ff3333; color: white; border-radius: 50%; display: none; justify-content: center; align-items: center; font-weight: bold; font-size: 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.5); z-index: 10; border: 2px solid #fff; }
+        .ar-pad.editing .pad-close { display: flex; }
+        .pad-close:hover { transform: scale(1.15); background: #ff0000; }
+        .pad-img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+        .hit-vibrate { animation: vibrateAnim 0.16s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+        @keyframes vibrateAnim { 0% { transform: scale(1); filter: brightness(1); } 20% { transform: scale(1.15) translateX(-4px) rotate(-3deg); filter: brightness(1.3); } 40% { transform: scale(1.15) translateX(4px) rotate(3deg); } 60% { transform: scale(1.05) translateX(-2px); } 80% { transform: scale(1.05) translateX(2px); } 100% { transform: scale(1); filter: brightness(1); } }
+        
+        #toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%) translateY(-100px); background: rgba(120, 10, 10, 0.95); color: #fff; padding: 12px 24px; border-radius: 6px; border: 1.5px solid #d4af37; z-index: 1000000; transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); pointer-events: none; font-size: 14px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        
+        #music-player-container { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(25, 5, 5, 0.85); border: 2px solid #d4af37; border-radius: 30px; padding: 10px 25px; display: none; align-items: center; gap: 15px; z-index: 100; box-shadow: 0 5px 25px rgba(0,0,0,0.8); backdrop-filter: blur(5px); pointer-events: auto; transition: all 0.3s; }
+        #music-player-container.editing { border-color: #ff3333; background: rgba(100, 5, 5, 0.9); }
+        .player-close { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; background: #ff3333; color: white; border-radius: 50%; display: none; justify-content: center; align-items: center; font-weight: bold; font-size: 12px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.5); border: 2px solid #fff; }
+        #music-player-container.editing .player-close { display: flex; }
+        #play-pause-btn { background: #d4af37; color: #111; border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 16px; cursor: pointer; display: flex; justify-content: center; align-items: center; font-weight: bold; transition: 0.2s; }
+        #play-pause-btn:hover { transform: scale(1.1); background: #fff; }
+        #progress-bar { width: 300px; cursor: pointer; accent-color: #d4af37; }
+        .time-display { font-size: 12px; color: #ffdf7a; font-family: monospace; font-weight: bold; width: 45px; text-align: center; }
+
+        #setup-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(25, 5, 5, 0.98); border: 2px solid #d4af37; padding: 22px; border-radius: 12px; z-index: 100000; display: none; width: 400px; box-shadow: 0 10px 45px rgba(0,0,0,0.9); max-height: 80vh; overflow-y: auto; }
+        .modal-title { font-size: 18px; color: #ffdf7a; font-weight: bold; margin-bottom: 15px; text-align: center; border-bottom: 1px dashed #d4af37; padding-bottom: 8px; }
+        .modal-tabs { display: flex; gap: 8px; margin-bottom: 15px; }
+        .tab-btn { flex: 1; padding: 6px; font-size: 12px; background: #3a0d0d; border: 1px solid #d4af37; color: #ffdf7a; cursor: pointer; border-radius: 4px; font-weight: bold; text-align: center; }
+        .tab-btn.active { background: #d4af37; color: #220202; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .setup-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 13px; background: rgba(0,0,0,0.3); padding: 6px 10px; border-radius: 4px; }
+        .upload-trigger { background: #d4af37; color: #220202; padding: 4px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; text-align: center; min-width: 60px; border: none; }
+        .upload-trigger:hover { background: #fff; }
+    </style>
+</head>
+<body>
+    <div id="toast">提示内容</div>
+    
+    <div id="intro-screen">
+        <div id="curtain-left"></div>
+        <div id="curtain-right"></div>
+        <div id="intro-stage-floor"></div>
+        <div class="intro-content">
+            <div class="intro-title">京剧武场AI乐坊</div>
+            <button class="btn-start" id="btn-start">开始演奏</button>
+        </div>
+    </div>
+
+    <!-- 装配管理器 -->
+    <div id="setup-modal">
+        <div class="modal-title">⚙️ 乐坊舞台装配管理器</div>
+        <div class="modal-tabs">
+            <div class="tab-btn active" id="tab-btn-visual">视觉设置</div>
+            <div class="tab-btn" id="tab-btn-audio">乐器音源</div>
+            <div class="tab-btn" id="tab-btn-music">音乐伴奏</div>
+        </div>
+        
+        <div class="tab-content active" id="tab-content-visual">
+            <div class="setup-row"><span>🎭 左右红木大幕</span><button class="upload-trigger" onclick="triggerManualUpload('curtain')">选择图片</button></div>
+            <div class="setup-row"><span>🌸 透视主背景</span><button class="upload-trigger" onclick="triggerManualUpload('background')">选择图片</button></div>
+            <div class="setup-row"><span>🥁 板鼓架子图片</span><button class="upload-trigger" onclick="triggerManualUpload('bangu')">选择图片</button></div>
+            <div class="setup-row"><span>⭕ 板鼓鼓芯图片</span><button class="upload-trigger" onclick="triggerManualUpload('bangu-top')">选择图片</button></div>
+            <div class="setup-row"><span>🔔 纯金小锣图片</span><button class="upload-trigger" onclick="triggerManualUpload('xiaoluo')">选择图片</button></div>
+        </div>
+        
+        <div class="tab-content" id="tab-content-audio">
+            <div style="font-size:11px; color:#aaa; margin-bottom:10px; line-height:1.4;">提示：导入真实的 mp3/wav 乐器音源，系统自动永久保存。</div>
+            <div class="setup-row"><span>🥁 1. 板鼓音源</span><button id="audio-btn-bangu" class="upload-trigger" onclick="triggerAudioUpload('bangu')">导入音源</button></div>
+            <div class="setup-row"><span>📀 2. 大锣音源</span><button id="audio-btn-daluo" class="upload-trigger" onclick="triggerAudioUpload('daluo')">导入音源</button></div>
+            <div class="setup-row"><span>🔔 3. 小锣音源</span><button id="audio-btn-xiaoluo" class="upload-trigger" onclick="triggerAudioUpload('xiaoluo')">导入音源</button></div>
+            <div class="setup-row"><span>👐 4. 铙钹音源</span><button id="audio-btn-naobo" class="upload-trigger" onclick="triggerAudioUpload('naobo')">导入音源</button></div>
+            <div class="setup-row"><span>🪵 5. 梆子音源</span><button id="audio-btn-bangzi" class="upload-trigger" onclick="triggerAudioUpload('bangzi')">导入音源</button></div>
+            <div class="setup-row"><span>🦁 6. 大鼓音源</span><button id="audio-btn-dagu" class="upload-trigger" onclick="triggerAudioUpload('dagu')">导入音源</button></div>
+            <div class="setup-row"><span>🪵 7. 堂鼓音源</span><button id="audio-btn-tanggu" class="upload-trigger" onclick="triggerAudioUpload('tanggu')">导入音源</button></div>
+            <div class="setup-row"><span>✨ 8. 镲子音源</span><button id="audio-btn-cha" class="upload-trigger" onclick="triggerAudioUpload('cha')">导入音源</button></div>
+            <div class="setup-row"><span>🪵 9. 拍板音源</span><button id="audio-btn-ban" class="upload-trigger" onclick="triggerAudioUpload('ban')">导入音源</button></div>
+            <div class="setup-row"><span>🎐 10. 铃铛音源</span><button id="audio-btn-ling" class="upload-trigger" onclick="triggerAudioUpload('ling')">导入音源</button></div>
+        </div>
+
+        <div class="tab-content" id="tab-content-music">
+            <div class="setup-row" style="background: rgba(212, 175, 55, 0.2); border: 1px solid #d4af37;">
+                <span>🎵 戏曲伴奏音乐</span>
+                <button id="audio-btn-music" class="upload-trigger" style="background:#fff;" onclick="triggerMusicUpload()">导入伴奏</button>
+            </div>
+        </div>
+
+        <button class="action-btn" style="width:100%; margin-top:15px; border-color: #fff;" onclick="toggleSetupModal()">完成并关闭</button>
+    </div>
+
+    <!-- 主场景 -->
+    <div id="main-screen">
+        <!-- 底层梨园背景 -->
+        <div id="bg-layer"></div>
+        <video id="video-element" autoplay playsinline muted></video>
+        <!-- 原生视频通过 85% 透明度覆盖在背景上，形成全息透视效果 -->
+        <canvas id="user-layer"></canvas>
+        
+        <div id="ar-stage">
+            <div id="bangu" class="ar-pad" style="top: 30%; left: 20%; width: 220px; height: 220px;"><div class="pad-close">✖</div><img class="pad-img" src="./bangu.jpg" alt="板鼓"></div>
+            <div id="daluo" class="ar-pad" style="top: 15%; left: 65%; width: 240px; height: 240px;"><div class="pad-close">✖</div><img class="pad-img" src="./daluo.png" alt="大锣"></div>
+            <div id="xiaoluo" class="ar-pad" style="top: 40%; left: 75%; width: 180px; height: 180px;"><div class="pad-close">✖</div><img class="pad-img" src="./xiaoluo.png" alt="小锣"></div>
+            <div id="naobo" class="ar-pad" style="top: 65%; left: 60%; width: 180px; height: 180px;"><div class="pad-close">✖</div><img class="pad-img" src="./naobo.png" alt="铙钹"></div>
+            <div id="bangzi" class="ar-pad" style="top: 65%; left: 25%; width: 130px; height: 100px;"><div class="pad-close">✖</div><img class="pad-img" src="./bangzi.png" alt="梆子"></div>
+            <div id="dagu" class="ar-pad" style="top: 15%; left: 40%; width: 280px; height: 280px;"><div class="pad-close">✖</div><img class="pad-img" src="./dagu.png" alt="大鼓"></div>
+            <div id="tanggu" class="ar-pad" style="top: 55%; left: 42%; width: 200px; height: 200px;"><div class="pad-close">✖</div><img class="pad-img" src="./tanggu.png" alt="堂鼓"></div>
+            <div id="cha" class="ar-pad" style="top: 80%; left: 45%; width: 150px; height: 150px;"><div class="pad-close">✖</div><img class="pad-img" src="" alt="镲"></div>
+            <div id="ban" class="ar-pad" style="top: 80%; left: 30%; width: 120px; height: 100px;"><div class="pad-close">✖</div><img class="pad-img" src="" alt="板"></div>
+            <div id="ling" class="ar-pad" style="top: 80%; left: 75%; width: 100px; height: 100px;"><div class="pad-close">✖</div><img class="pad-img" src="" alt="铃"></div>
+        </div>
+
+        <canvas id="effects-layer"></canvas>
+
+        <div id="music-player-container">
+            <div class="player-close" id="music-player-close">✖</div>
+            <button id="play-pause-btn">▶</button>
+            <span class="time-display" id="time-current">00:00</span>
+            <input type="range" id="progress-bar" value="0" max="100">
+            <span class="time-display" id="time-total">00:00</span>
+        </div>
+
+        <div id="toolbar-wrapper">
+            <div id="toolbar-panel">
+                <div class="toolbar-title">武场打击乐</div>
+                <div class="instrument-shelf">
+                    <div class="shelf-item" data-target="bangu"><div class="shelf-icon"><img src="./bangu.jpg" alt=""></div><div class="shelf-name">1. 板鼓</div></div>
+                    <div class="shelf-item" data-target="daluo"><div class="shelf-icon"><img src="./daluo.png" alt=""></div><div class="shelf-name">2. 大锣</div></div>
+                    <div class="shelf-item" data-target="xiaoluo"><div class="shelf-icon"><img src="./xiaoluo.png" alt=""></div><div class="shelf-name">3. 小锣</div></div>
+                    <div class="shelf-item" data-target="naobo"><div class="shelf-icon"><img src="./naobo.png" alt=""></div><div class="shelf-name">4. 铙钹</div></div>
+                    <div class="shelf-item" data-target="bangzi"><div class="shelf-icon"><img src="./bangzi.png" alt=""></div><div class="shelf-name">5. 梆子</div></div>
+                    <div class="shelf-item" data-target="dagu"><div class="shelf-icon"><img src="./dagu.png" alt=""></div><div class="shelf-name">6. 大鼓</div></div>
+                    <div class="shelf-item" data-target="tanggu"><div class="shelf-icon"><img src="./tanggu.png" alt=""></div><div class="shelf-name">7. 堂鼓</div></div>
+                    <div class="shelf-item" data-target="cha"><div class="shelf-icon">✨</div><div class="shelf-name">8. 镲</div></div>
+                    <div class="shelf-item" data-target="ban"><div class="shelf-icon">🪵</div><div class="shelf-name">9. 板</div></div>
+                    <div class="shelf-item" data-target="ling"><div class="shelf-icon">🎐</div><div class="shelf-name">10. 铃</div></div>
+                </div>
+                <div class="bottom-actions">
+                    <div class="action-btn" onclick="toggleSetupModal()" style="background:#8f1d1d;">⚙️ 舞台与音源配置...</div>
+                    <div class="action-btn" onclick="triggerBgUpload()">更换全息透视背景</div>
+                    <div class="action-btn" onclick="triggerInstUpload()">更换选中乐器图片</div>
+                    <div class="action-btn" onclick="triggerMalletUpload()">更换锣鼓锤图片</div>
+                </div>
+            </div>
+            <div id="handle">武<br>场<br>工<br>具<div id="handle-icon" style="margin-top:8px;">▶</div></div>
+        </div>
+    </div>
+
+<script>
+/** -----------------------------------------------------------
+ * 全局基础功能
+ * ----------------------------------------------------------- */
+let audioCtx = null;
+
+function initAudio() {
+    if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) audioCtx = new AudioContext();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+}
+
+function showToast(text, isSuccess = false) {
+    const toast = document.getElementById('toast');
+    toast.innerHTML = text;
+    toast.style.background = isSuccess ? 'rgba(20, 100, 20, 0.95)' : 'rgba(120, 10, 10, 0.95)';
+    toast.style.transform = 'translateX(-50%) translateY(0)';
+    setTimeout(() => toast.style.transform = 'translateX(-50%) translateY(-100px)', 3000);
+}
+
+/** -----------------------------------------------------------
+ * IndexedDB 强力容错脱困 
+ * ----------------------------------------------------------- */
+let dbEnabled = false;
+let dbInstance = null;
+
+try {
+    if (window.indexedDB) {
+        const request = indexedDB.open('JingJuAILab_DB', 1);
+        request.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets');
+        };
+        request.onsuccess = (e) => {
+            dbInstance = e.target.result;
+            dbEnabled = true;
+            restoreAssets().catch(err => console.log("无缓存资源"));
+        };
+        request.onerror = () => { console.warn("沙盒拦截了数据库。"); };
+    }
+} catch(e) { console.warn("无痕模式禁用。"); }
+
+async function saveAsset(key, blob) { 
+    if(!dbEnabled || !dbInstance) return;
+    return new Promise((resolve) => { 
+        try {
+            const tx = dbInstance.transaction('assets', 'readwrite'); 
+            tx.objectStore('assets').put(blob, key); 
+            tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
+        } catch(e) { resolve(); }
+    }); 
+}
+async function loadAsset(key) { 
+    if(!dbEnabled || !dbInstance) return null;
+    return new Promise((resolve) => { 
+        try {
+            const tx = dbInstance.transaction('assets', 'readonly'); 
+            const request = tx.objectStore('assets').get(key); 
+            request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null); 
+        } catch(e) { resolve(null); }
+    }); 
+}
+
+/** -----------------------------------------------------------
+ * 画布与分辨率管理器
+ * ----------------------------------------------------------- */
+const videoElement = document.getElementById('video-element');
+const userCanvas = document.getElementById('user-layer');
+const userCtx = userCanvas.getContext('2d');
+const effectsCanvas = document.getElementById('effects-layer');
+const effectsCtx = effectsCanvas.getContext('2d');
+
+let vw = window.innerWidth;
+let vh = window.innerHeight;
+
+window.addEventListener('resize', () => {
+    vw = window.innerWidth; vh = window.innerHeight;
+    userCanvas.width = vw; userCanvas.height = vh;
+    effectsCanvas.width = vw; effectsCanvas.height = vh;
+});
+window.dispatchEvent(new Event('resize'));
+
+// ---------------- 视觉欺骗锣鼓锤初始化 ----------------
+const malletImages = {}; 
+const defaultMalletSrc = './9AD1D1BB-BFF0-4184-88DB-507B57B7C020.jpg';
+
+function processMalletImageData(handId, src) {
+    const img = new Image(); img.crossOrigin = "anonymous"; img.src = src;
+    img.onload = () => {
+        const cvs = document.createElement('canvas'); const ctx = cvs.getContext('2d', { willReadFrequently: true });
+        cvs.width = img.width; cvs.height = img.height; ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0,0, cvs.width, cvs.height); const px = data.data;
+        const bgR = px[0], bgG = px[1], bgB = px[2];
+        for(let i=0; i<px.length; i+=4){
+            if(px[i]>200 && px[i+1]>200 && px[i+2]>200) px[i+3] = 0; 
+            else if (Math.abs(px[i]-bgR)<35 && Math.abs(px[i+1]-bgG)<35 && Math.abs(px[i+2]-bgB)<35) px[i+3] = 0; 
+        }
+        ctx.putImageData(data, 0, 0); malletImages[handId] = cvs;
+    };
+}
+processMalletImageData('left', defaultMalletSrc);
+processMalletImageData('right', defaultMalletSrc);
+
+// ---------------- 资源还原 ----------------
+const customAudioElements = {}; 
+async function restoreAssets() {
+    const bgBlob = await loadAsset('background');
+    if (bgBlob) document.getElementById('bg-layer').style.backgroundImage = `url('${URL.createObjectURL(bgBlob)}')`;
+
+    const curtainBlob = await loadAsset('curtain');
+    if (curtainBlob) {
+        const url = URL.createObjectURL(curtainBlob);
+        document.getElementById('curtain-left').style.backgroundImage = `url('${url}')`;
+        document.getElementById('curtain-right').style.backgroundImage = `url('${url}')`;
+    }
+
+    const instIds = ['bangu', 'xiaoluo', 'daluo', 'naobo', 'bangzi', 'dagu', 'tanggu', 'cha', 'ban', 'ling'];
+    for (const id of instIds) {
+        const blob = await loadAsset(id);
+        if (blob) updateInstrumentImage(id, URL.createObjectURL(blob), false);
+    }
+
+    for (const id of instIds) {
+        const blob = await loadAsset('audio_' + id);
+        if (blob) {
+            const url = URL.createObjectURL(blob);
+            customAudioElements[id] = new Audio(url);
+            const btn = document.getElementById(`audio-btn-${id}`);
+            if(btn) { btn.innerText = "已导入 ✔️"; btn.style.background = "#fff"; btn.style.color = "#220202"; }
+        }
+    }
+
+    const malletBlob = await loadAsset('malletImage');
+    if (malletBlob) {
+        const url = URL.createObjectURL(malletBlob);
+        processMalletImageData('left', url); processMalletImageData('right', url);
+    }
+
+    const musicBlob = await loadAsset('audio_music');
+    if (musicBlob) {
+        const url = URL.createObjectURL(musicBlob);
+        loadMusicPlayer(url);
+        const btn = document.getElementById(`audio-btn-music`);
+        if(btn) { btn.innerText = "已导入 ✔️"; btn.style.background = "#d4af37"; btn.style.color = "#220202"; }
+    }
+}
+
+function updateInstrumentImage(targetId, url, saveToDb = true) {
+    if(saveToDb) fetch(url).then(r => r.blob()).then(blob => saveAsset(targetId, blob)).catch(()=>{});
+    const padImg = document.querySelector(`#${targetId} .pad-img`);
+    const shelfItem = document.querySelector(`.shelf-item[data-target="${targetId}"]`);
+    if(shelfItem){
+        const iconImg = shelfItem.querySelector('.shelf-icon img');
+        if(iconImg) iconImg.src = url; else shelfItem.querySelector('.shelf-icon').innerHTML = `<img src="${url}">`;
+    }
+    if(padImg) { padImg.src = url; padImg.dataset.keyed = 'false'; autoKeyOutImage(padImg); }
+}
+
+/** -----------------------------------------------------------
+ * 背景音乐伴奏播放器
+ * ----------------------------------------------------------- */
+let backingAudio = new Audio();
+const musicPlayerContainer = document.getElementById('music-player-container');
+const playPauseBtn = document.getElementById('play-pause-btn');
+const progressBar = document.getElementById('progress-bar');
+const timeCurrent = document.getElementById('time-current');
+const timeTotal = document.getElementById('time-total');
+
+function formatTime(seconds) {
+    if(isNaN(seconds)) return "00:00";
+    const min = Math.floor(seconds / 60); const sec = Math.floor(seconds % 60);
+    return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+}
+
+function loadMusicPlayer(url) {
+    backingAudio.src = url; backingAudio.load();
+    musicPlayerContainer.style.display = 'flex'; playPauseBtn.innerText = '▶';
+}
+
+backingAudio.addEventListener('loadedmetadata', () => { timeTotal.innerText = formatTime(backingAudio.duration); progressBar.max = backingAudio.duration; });
+backingAudio.addEventListener('timeupdate', () => { progressBar.value = backingAudio.currentTime; timeCurrent.innerText = formatTime(backingAudio.currentTime); });
+backingAudio.addEventListener('ended', () => { playPauseBtn.innerText = '▶'; });
+
+playPauseBtn.addEventListener('click', () => {
+    if (backingAudio.paused) { backingAudio.play(); playPauseBtn.innerText = '⏸'; } else { backingAudio.pause(); playPauseBtn.innerText = '▶'; }
+});
+progressBar.addEventListener('input', () => { backingAudio.currentTime = progressBar.value; });
+
+musicPlayerContainer.addEventListener('dblclick', (e) => { e.stopPropagation(); musicPlayerContainer.classList.add('editing'); });
+document.getElementById('music-player-close').addEventListener('click', (e) => { e.stopPropagation(); musicPlayerContainer.style.display = 'none'; musicPlayerContainer.classList.remove('editing'); backingAudio.pause(); });
+
+/** -----------------------------------------------------------
+ * UI 与上传控制
+ * ----------------------------------------------------------- */
+function triggerManualUpload(type) {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+    input.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            await saveAsset(type, file); const url = URL.createObjectURL(file);
+            if (type === 'curtain') { document.getElementById('curtain-left').style.backgroundImage = `url('${url}')`; document.getElementById('curtain-right').style.backgroundImage = `url('${url}')`; } 
+            else if (type === 'background') { document.getElementById('bg-layer').style.backgroundImage = `url('${url}')`; } 
+            else { updateInstrumentImage(type, url, false); }
+            showToast("素材装配成功！", true);
+        }
+    };
+    input.click();
+}
+
+function triggerAudioUpload(id) {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'audio/*';
+    input.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            await saveAsset('audio_' + id, file); customAudioElements[id] = new Audio(URL.createObjectURL(file)); 
+            const btnElement = document.getElementById(`audio-btn-${id}`);
+            if (btnElement) { btnElement.innerText = "已导入 ✔️"; btnElement.style.background = "#fff"; btnElement.style.color = "#220202"; }
+            showToast("乐器音源缓存成功！", true);
+        }
+    };
+    input.click();
+}
+
+function triggerMusicUpload() {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'audio/*';
+    input.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            await saveAsset('audio_music', file); loadMusicPlayer(URL.createObjectURL(file));
+            const btnElement = document.getElementById('audio-btn-music');
+            if (btnElement) { btnElement.innerText = "已导入 ✔️"; btnElement.style.background = "#d4af37"; btnElement.style.color = "#220202"; }
+            showToast("伴奏音乐装配成功！", true);
+        }
+    };
+    input.click();
+}
+
+function triggerBgUpload() { triggerManualUpload('background'); }
+function triggerInstUpload() {
+    if(!selectedShelfItem) return showToast("请先在上方列表中点击选中一个乐器！");
+    triggerManualUpload(selectedShelfItem.dataset.target);
+}
+function triggerMalletUpload() {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+    input.onchange = async (e) => {
+        const file = e.target.files[0];
+        if(file){
+            await saveAsset('malletImage', file); const url = URL.createObjectURL(file);
+            processMalletImageData('left', url); processMalletImageData('right', url); 
+            showToast("锣槌照片已更新！", true);
+        }
+    };
+    input.click();
+}
+
+// ---------------- 视频底流与开场控制 ----------------
+function startRawVideoRender() {
+    function renderNative() {
+        if (videoElement.readyState >= 2) {
+            userCtx.save();
+            userCtx.clearRect(0,0,vw,vh);
+            userCtx.drawImage(videoElement, 0, 0, vw, vh);
+            userCtx.restore();
+        }
+        requestAnimationFrame(renderNative);
+    }
+    requestAnimationFrame(renderNative);
+}
+
+document.getElementById('btn-start').addEventListener('click', () => {
+    initAudio();
+    document.getElementById('intro-screen').classList.add('curtain-open');
+    
+    document.getElementById('toolbar-wrapper').classList.add('open');
+    document.getElementById('handle-icon').innerText = '◀';
+    document.querySelector('.shelf-item[data-target="bangu"]').click();
+
+    // 立刻启动原生视频流渲染，配合CSS中的 opacity: 0.85 形成透视效果！
+    startRawVideoRender();
+
+    setTimeout(() => { 
+        document.getElementById('intro-screen').style.display = 'none'; 
+        startAIEngines(); 
+    }, 2000);
+});
+
+// ---------------- 界面逻辑 ----------------
+const toolbarWrapper = document.getElementById('toolbar-wrapper');
+const handleIcon = document.getElementById('handle-icon');
+document.getElementById('handle').addEventListener('click', () => { const isOpen = toolbarWrapper.classList.toggle('open'); handleIcon.innerText = isOpen ? '◀' : '▶'; });
+
+let selectedShelfItem = null;
+document.querySelectorAll('.shelf-item').forEach(item => {
+    item.addEventListener('click', () => {
+        if(selectedShelfItem) selectedShelfItem.classList.remove('active');
+        selectedShelfItem = item; selectedShelfItem.classList.add('active');
+        const targetPad = document.getElementById(item.dataset.target);
+        if(!targetPad) return;
+        if (targetPad.style.display === 'none' || targetPad.style.display === '') {
+            targetPad.style.display = 'flex'; targetPad.style.opacity = '0'; setTimeout(() => { targetPad.style.opacity = '1'; }, 50);
+        } else {
+            targetPad.style.display = 'none'; targetPad.classList.remove('editing');
+        }
+    });
+});
+
+const setupModal = document.getElementById('setup-modal');
+document.getElementById('tab-btn-visual').addEventListener('click', () => { document.getElementById('tab-btn-visual').classList.add('active'); document.getElementById('tab-btn-audio').classList.remove('active'); document.getElementById('tab-btn-music').classList.remove('active'); document.getElementById('tab-content-visual').classList.add('active'); document.getElementById('tab-content-audio').classList.remove('active'); document.getElementById('tab-content-music').classList.remove('active'); });
+document.getElementById('tab-btn-audio').addEventListener('click', () => { document.getElementById('tab-btn-audio').classList.add('active'); document.getElementById('tab-btn-visual').classList.remove('active'); document.getElementById('tab-btn-music').classList.remove('active'); document.getElementById('tab-content-audio').classList.add('active'); document.getElementById('tab-content-visual').classList.remove('active'); document.getElementById('tab-content-music').classList.remove('active'); });
+document.getElementById('tab-btn-music').addEventListener('click', () => { document.getElementById('tab-btn-music').classList.add('active'); document.getElementById('tab-btn-audio').classList.remove('active'); document.getElementById('tab-btn-visual').classList.remove('active'); document.getElementById('tab-content-music').classList.add('active'); document.getElementById('tab-content-audio').classList.remove('active'); document.getElementById('tab-content-visual').classList.remove('active'); });
+function toggleSetupModal() { setupModal.style.display = setupModal.style.display === 'block' ? 'none' : 'block'; }
+
+/** -----------------------------------------------------------
+ * 核心优化：全局双击取消编辑 & 悬浮框拖动
+ * ----------------------------------------------------------- */
+let zIndexCounter = 100;
+document.querySelectorAll('.ar-pad').forEach(pad => {
+    pad.addEventListener('wheel', (e) => { e.preventDefault(); const scale = e.deltaY > 0 ? 0.95 : 1.05; pad.style.width = (pad.offsetWidth * scale) + 'px'; pad.style.height = (pad.offsetHeight * scale) + 'px'; }, { passive: false });
+    pad.addEventListener('dblclick', (e) => { 
+        e.stopPropagation(); 
+        document.querySelectorAll('.ar-pad').forEach(p => p.classList.remove('editing')); 
+        pad.classList.add('editing'); 
+    });
+    
+    const closeBtn = pad.querySelector('.pad-close');
+    if(closeBtn) closeBtn.addEventListener('click', (e) => { e.stopPropagation(); pad.style.display = 'none'; pad.classList.remove('editing'); const shelfItem = document.querySelector(`.shelf-item[data-target="${pad.id}"]`); if(shelfItem) shelfItem.classList.remove('active'); });
+    
+    let isDragging = false, hasDragged = false, startX, startY, initX, initY;
+    pad.addEventListener('mousedown', (e) => {
+        if(e.target.classList.contains('pad-close')) return;
+        isDragging = false; hasDragged = false; startX = e.clientX; startY = e.clientY; initX = pad.offsetLeft; initY = pad.offsetTop; pad.style.zIndex = ++zIndexCounter;
+        const onMouseMove = (ev) => { 
+            const dx = ev.clientX - startX; const dy = ev.clientY - startY; 
+            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) { isDragging = true; hasDragged = true; }
+            if (isDragging) { pad.style.left = `${initX + dx}px`; pad.style.top = `${initY + dy}px`; } 
+        };
+        const onMouseUp = () => { 
+            document.removeEventListener('mousemove', onMouseMove); document.removeEventListener('mouseup', onMouseUp); 
+            if (!hasDragged && !pad.classList.contains('editing')) {
+                const rect = pad.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2; const cy = rect.top + rect.height / 2;
+                playSynthSound(pad.id, 1.0);
+                pad.style.animationDuration = '0.16s'; pad.classList.add('hit-vibrate'); setTimeout(() => { pad.classList.remove('hit-vibrate'); pad.style.animationDuration = ''; }, 160);
+                textEffects.push(new StrikeEffect(vw - cx, cy, pad.id, 1.0));
+            }
+        };
+        document.addEventListener('mousemove', onMouseMove); document.addEventListener('mouseup', onMouseUp);
+    });
+});
+
+document.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('.ar-pad') && !e.target.closest('#music-player-container')) {
+        document.querySelectorAll('.ar-pad').forEach(p => p.classList.remove('editing'));
+        document.getElementById('music-player-container').classList.remove('editing');
+    }
+});
+musicPlayerContainer.addEventListener('dblclick', (e) => { e.stopPropagation(); musicPlayerContainer.classList.add('editing'); });
+
+
+function autoKeyOutImage(img) {
+    const processImage = () => {
+        if(img.dataset.keyed === 'true') return;
+        const cvs = document.createElement('canvas'); const ctx = cvs.getContext('2d', { willReadFrequently: true });
+        cvs.width = img.naturalWidth || img.width; cvs.height = img.naturalHeight || img.height; if(cvs.width === 0) return;
+        try {
+            ctx.drawImage(img, 0, 0, cvs.width, cvs.height); const data = ctx.getImageData(0,0, cvs.width, cvs.height); const px = data.data;
+            const bgR = px[0], bgG = px[1], bgB = px[2];
+            for(let i=0; i<px.length; i+=4){
+                const r=px[i], g=px[i+1], b=px[i+2];
+                if ((r>240 && g>240 && b>240) || (r<22 && g<22 && b<22) || (Math.abs(r-bgR)<40 && Math.abs(g-bgG)<40 && Math.abs(b-bgB)<40)) px[i+3] = 0; 
+            }
+            ctx.putImageData(data, 0, 0); img.src = cvs.toDataURL('image/png'); img.dataset.keyed = 'true';
+        } catch(e) {}
+    };
+    img.onload = processImage; if(img.complete) processImage();
+}
+
+/** -----------------------------------------------------------
+ * 书法爆字特效 + 金色声波 
+ * ----------------------------------------------------------- */
+const textEffects = [];
+const instrumentTextMap = { 'bangu': '大', 'daluo': '仓', 'xiaoluo': '台', 'naobo': '七', 'bangzi': '邦', 'dagu': '嗵', 'tanggu': '咚', 'cha': '叉', 'ban': '扎', 'ling': '叮' };
+
+class StrikeEffect {
+    constructor(x, y, type, force) {
+        this.x = x; this.y = y; this.text = instrumentTextMap[type] || '咚';
+        this.force = force; this.life = 1.0; this.rippleRadius = 25; this.textScale = 0.6;
+    }
+    update() { this.life -= 0.035; this.rippleRadius += 10 * this.force; this.textScale += 0.08 * this.force; }
+    draw(ctx) {
+        if (this.life <= 0) return;
+        ctx.save(); ctx.globalAlpha = this.life;
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.rippleRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 223, 122, ${this.life})`; ctx.lineWidth = 4 + 6 * this.life; ctx.stroke();
+        ctx.translate(this.x, this.y); ctx.scale(-this.textScale, this.textScale); 
+        ctx.font = "bold 90px 'KaiTi', 'STKaiti', serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(255, 215, 0, 0.9)"; ctx.shadowBlur = 25;
+        const grad = ctx.createLinearGradient(0, -40, 0, 40); grad.addColorStop(0, "#ffffff"); grad.addColorStop(1, "#d4af37"); ctx.fillStyle = grad;
+        ctx.fillText(this.text, 0, 0); ctx.restore();
+    }
+}
+
+/** -----------------------------------------------------------
+ * 音效引擎
+ * ----------------------------------------------------------- */
+function playSynthSound(type, force) {
+    initAudio();
+    if (customAudioElements[type]) {
+        try { const hitAudio = customAudioElements[type].cloneNode(); hitAudio.volume = Math.min(Math.max(force * 0.8, 0.2), 1.0); hitAudio.play().catch(()=>{}); return; } catch (e) {}
+    }
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime; const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination);
+    let baseVol = 1.0;
+    if (type === 'bangu' || type === 'bangzi' || type === 'ban') { baseVol = 0.85; osc.type = 'triangle'; osc.frequency.setValueAtTime(850, now); osc.frequency.exponentialRampToValueAtTime(100, now + 0.05); gain.gain.setValueAtTime(baseVol * force, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08); osc.start(now); osc.stop(now + 0.1); } 
+    else if (type === 'xiaoluo' || type === 'ling') { baseVol = 0.6; osc.type = 'sine'; osc.frequency.setValueAtTime(450, now); osc.frequency.exponentialRampToValueAtTime(850, now + 0.15); gain.gain.setValueAtTime(baseVol * force, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3); osc.start(now); osc.stop(now + 0.35); } 
+    else { baseVol = 0.8; osc.type = 'sawtooth'; osc.frequency.setValueAtTime(250, now); osc.frequency.exponentialRampToValueAtTime(80, now + 0.3); gain.gain.setValueAtTime(baseVol * force, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45); osc.start(now); osc.stop(now + 0.5); }
+}
+
+/** -----------------------------------------------------------
+ * 【核心状态机引擎：防连击，超灵敏触发】
+ * ----------------------------------------------------------- */
+const handStates = { 'left': { insidePad: null }, 'right': { insidePad: null } };
+const handPhysics = {}; 
+
+function updateHandPhysics(handId, rawX, rawY, rawSize, rawAngle) {
+    if (!handPhysics[handId]) handPhysics[handId] = { smoothX: rawX, smoothY: rawY, smoothSize: rawSize, smoothAngle: rawAngle, vx: 0, vy: 0, rawVx: 0, rawVy: 0, history: [] };
+    const p = handPhysics[handId]; const alpha = 0.5; 
+    p.rawVx = rawX - (p.history[0] ? p.history[0].rawX : rawX);
+    p.rawVy = rawY - (p.history[0] ? p.history[0].rawY : rawY);
+    p.smoothX = alpha * rawX + (1 - alpha) * p.smoothX; 
+    p.smoothY = alpha * rawY + (1 - alpha) * p.smoothY; 
+    p.smoothSize = alpha * rawSize + (1 - alpha) * p.smoothSize;
+    let prevAngle = p.smoothAngle; let diff = rawAngle - prevAngle; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2; p.smoothAngle = prevAngle + alpha * diff;
+    p.history.unshift({x: p.smoothX, y: p.smoothY, rawX: rawX, rawY: rawY}); 
+    if (p.history.length > 5) p.history.pop();
+    if (p.history.length > 1) { p.vx = p.history[0].x - p.history[1].x; p.vy = p.history[0].y - p.history[1].y; }
+    return p;
+}
+
+function drawMallet(fistX, fistY, angle, malletLength, handId) {
+    effectsCtx.save();
+    const malletCanvas = malletImages[handId] || malletImages['default'];
+    if(malletCanvas) {
+        effectsCtx.translate(fistX, fistY); effectsCtx.rotate(angle + Math.PI / 4); 
+        const mWidth = malletLength * 0.95; const mHeight = mWidth * (malletCanvas.height / malletCanvas.width);
+        effectsCtx.drawImage(malletCanvas, -mWidth * 0.85, -mHeight * 0.15, mWidth, mHeight);
+    }
+    effectsCtx.restore();
+}
+
+/** -----------------------------------------------------------
+ * 【核心判定：只要不紧绷即为握拳】
+ * ----------------------------------------------------------- */
+function isFist(landmarks) {
+    const wrist = landmarks[0];
+    const indexBase = landmarks[5]; 
+    const indexTip = landmarks[8];
+    const middleTip = landmarks[12];
+    const palmLen = Math.hypot(indexBase.x - wrist.x, indexBase.y - wrist.y);
+    const distI = Math.hypot(indexTip.x - wrist.x, indexTip.y - wrist.y);
+    const distM = Math.hypot(middleTip.x - wrist.x, middleTip.y - wrist.y);
+    return distI < palmLen * 2.5 && distM < palmLen * 2.5; 
+}
+
+const handsModel = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+handsModel.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.5 }); 
+
+// 采用异步锁保证绝不卡死主线程
+let isAIBusy = false;
+let lastAITime = 0;
+
+function startAIEngines() {
+    const camera = new Camera(videoElement, {
+        onFrame: async () => {
+            const now = Date.now();
+            if(isAIBusy || now - lastAITime < 30) return; // 控制最高追踪在约 30 FPS
+            isAIBusy = true;
+            lastAITime = now;
+            try {
+                // 单引擎冲刺，性能全开
+                await handsModel.send({image: videoElement});
+            } catch (err) {}
+            isAIBusy = false;
+        }, 
+        width: 640, 
+        height: 480 
+    });
+    camera.start().catch(err => {
+        showToast("摄像头启动失败，请检查授权！", false);
+    });
+}
+
+handsModel.onResults((results) => {
+    effectsCtx.clearRect(0, 0, vw, vh);
+    for (let i = textEffects.length - 1; i >= 0; i--) { 
+        textEffects[i].update(); 
+        if (textEffects[i].life <= 0) textEffects.splice(i, 1); else textEffects[i].draw(effectsCtx); 
+    }
+
+    if (results.multiHandLandmarks && results.multiHandedness) {
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+            const handId = results.multiHandedness[index].label === 'Left' ? 'left' : 'right';
+            
+            if (isFist(landmarks)) {
+                const p17 = landmarks[17]; const p5 = landmarks[5];   
+                const cvsP17X = p17.x * vw; const cvsP17Y = p17.y * vh;
+                const cvsP5X = p5.x * vw;   const cvsP5Y = p5.y * vh;
+                
+                // 绑定击打中心到食指根部，实现指哪打哪
+                const fistX = cvsP5X; const fistY = cvsP5Y;
+                const dx = cvsP5X - cvsP17X; const dy = cvsP5Y - cvsP17Y;
+                const rawAngle = Math.atan2(dy, dx); const rawSize = Math.sqrt(dx*dx + dy*dy);
+                const rawMalletLength = rawSize * 4.8; 
+
+                const phys = updateHandPhysics(handId, fistX, fistY, rawMalletLength, rawAngle);
+                const realX = vw - phys.smoothX; const realY = phys.smoothY;
+
+                let hoveredPad = null;
+                let minDistance = Infinity;
+
+                document.querySelectorAll('.ar-pad').forEach(pad => {
+                    if (window.getComputedStyle(pad).display !== 'none' && !pad.classList.contains('editing')) {
+                        const rect = pad.getBoundingClientRect();
+                        const hitRadius = Math.max(rect.width, rect.height) * 0.6; // 60%超级容错范围
+                        const centerX = rect.left + rect.width / 2;
+                        const centerY = rect.top + rect.height / 2;
+                        const dist = Math.hypot(realX - centerX, realY - centerY);
+                        if (dist < hitRadius && dist < minDistance) {
+                            minDistance = dist; hoveredPad = pad.id;
+                        }
+                    }
+                });
+
+                const state = handStates[handId];
+                
+                if (hoveredPad) {
+                    if (state.insidePad !== hoveredPad) {
+                        const speed = Math.hypot(phys.rawVx, phys.rawVy);
+                        if (speed > 2) { // 极致触发阈值
+                            const force = Math.min(Math.max(speed / 20, 0.5), 1.5);
+                            playSynthSound(hoveredPad, force);
+                            const padDOM = document.getElementById(hoveredPad);
+                            padDOM.style.animationDuration = (0.16 / force) + 's';
+                            padDOM.classList.add('hit-vibrate');
+                            setTimeout(() => { padDOM.classList.remove('hit-vibrate'); padDOM.style.animationDuration = ''; }, 160);
+                            textEffects.push(new StrikeEffect(phys.smoothX, phys.smoothY, hoveredPad, force));
+                            state.insidePad = hoveredPad; 
+                        }
+                    }
+                } else {
+                    state.insidePad = null;
+                }
+
+                drawMallet(phys.smoothX, phys.smoothY, phys.smoothAngle, phys.smoothSize, handId);
+            } else { 
+                if(handPhysics[handId]) handPhysics[handId].history = []; 
+                handStates[handId].insidePad = null; 
+            }
+        });
+    }
+});
+</script>
+</body>
+</html>
